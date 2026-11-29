@@ -1,0 +1,14 @@
+[project]
+name = "agentic-rag-eval"
+version = "0.1.0"
+description = "Production Multi-Agent Hybrid RAG Engine with Semantic Caching, SSE Streaming, and Automated LLM Evaluations"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

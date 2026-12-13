@@ -1,58 +1,34 @@
-# Agentic RAG & Eval Engine
+# Hybrid retrieval and evaluation
 
-Production-grade **Multi-Route Hybrid RAG Service** built with **FastAPI**, **Reciprocal Rank Fusion (BM25 + Vector Similarity)**, **Redis Semantic Caching**, **Server-Sent Events (SSE) Streaming**, and an **Automated LLM/RAG Evaluation Harness**.
+A FastAPI experiment in finding relevant passages and checking the answers they support. The useful question here is whether combining two rankings improves retrieval on a fixed set of questions.
 
-## Architecture
+## How a query travels
 
-```mermaid
-flowchart LR
-    Q[User Query] --> R[Query Router]
-    R --> C{Redis / TTL Cache}
-    C -->|Hit| RES[Grounded Response + Citations]
-    C -->|Miss| H[Hybrid Retriever: BM25 + Vector RRF]
-    H --> S[Grounded Synthesizer / LLM]
-    S --> C
-    S --> SSE[SSE Token Stream]
-    S --> E[Eval Harness: Recall@K, Faithfulness, p95]
-```
+1. The router selects a query type. The cache key uses the trimmed, lowercased query and the requested result count. Paraphrases can miss the cache. See [cache.py](src/app/cache.py).
+2. [The retriever](src/app/retrieval.py) combines BM25 with cosine similarity over deterministic hashed token vectors. Reciprocal rank fusion merges the two result lists. Both rankings depend on vocabulary overlap. The vectors do not come from a pretrained language model.
+3. [The pipeline](src/app/agent.py) builds an answer from retrieved passages. The offline path selects text from the source material. Use the streaming endpoint to inspect incremental output.
 
-## Key Engineering Highlights
+## Run locally
 
-- **Hybrid Retrieval + RRF:** Combines lexical **BM25** scoring with dense **cosine similarity** via **Reciprocal Rank Fusion** to maximize `Recall@K`.
-- **Query Routing:** Classifies queries into `factual_lookup`, `procedural_guide`, or `comparative_analysis` before synthesis.
-- **Redis Cache with Zero-Downtime Fallback:** Uses Redis TTL caching when `REDIS_URL` is configured, seamlessly falling back to an in-memory TTL cache in local/test environments.
-- **SSE Streaming:** Real-time token streaming via `POST /v1/query/stream` with final structured citation telemetry.
-- **Automated Evaluation Suite:** `POST /v1/eval` computes **Recall@K**, **Keyword Coverage**, **Faithfulness**, and **p95 Latency** across ground-truth test cases.
-
-## Quickstart
-
-```bash
+```sh
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
-
 uvicorn app.main:app --reload --app-dir src
 ```
 
-Or run with Docker Compose (API + Redis):
+On Windows use `.venv\Scripts\activate` for activation. For the API with Redis use `docker compose up --build`. Open http://localhost:8000/docs to inspect the request schemas.
 
-```bash
-docker compose up --build
-```
+| Endpoint | Purpose |
+| --- | --- |
+| GET /health | Check service state and document count |
+| POST /v1/ingest | Index sample documents |
+| POST /v1/query | Inspect an answer and citations |
+| POST /v1/query/stream | Stream a response over SSE |
+| POST /v1/eval | Evaluate labelled queries |
 
-## API Endpoints
+## Reading the results
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/health` | Liveness and indexed document count |
-| `POST` | `/v1/ingest` | Batch index documents & invalidate stale cache |
-| `POST` | `/v1/query` | Routed hybrid RAG query with citations & latency |
-| `POST` | `/v1/query/stream` | Server-Sent Events (SSE) streaming response |
-| `POST` | `/v1/eval` | Automated Recall@K, faithfulness & p95 eval run |
+Compare Recall@K, keyword coverage and p95 latency on the same examples. The field called `faithfulness` in [evals.py](src/app/evals.py) measures the fraction of unique answer tokens found in the retrieved context. A sentence can reverse the meaning of a passage while reusing almost every word. Check important claims against the source.
 
-## Testing & Linting
-
-```bash
-ruff check src tests
-pytest -v
-```
+Run `pytest -v` for tests and `ruff check src tests` for linting.
